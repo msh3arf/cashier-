@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shop Cashier</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px system-ui,sans-serif;background:#f3f5f4;color:#17211c}
+main{max-width:560px;margin:auto;padding:16px}
+h1{font-size:22px;margin:0 0 12px}
+section{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px}
+input,button{font:inherit;padding:11px;border-radius:8px;border:1px solid #bcc7c1}
+input{width:100%;margin-bottom:8px;background:#fff}
+button{cursor:pointer;background:#e8eeeb}
+button.main{background:#0b6b45;color:#fff;border-color:#0b6b45;width:100%}
+.row{display:flex;gap:8px;align-items:center}
+.row .grow{flex:1;min-width:0}
+.item{padding:8px 0;border-bottom:1px solid #e3e8e5}
+.small{font-size:13px;color:#5d6b63}
+#last{font-size:26px;font-weight:700;text-align:center;margin:8px 0}
+.total{display:flex;justify-content:space-between;font-size:24px;font-weight:700}
+#change{font-size:24px;font-weight:700;text-align:center}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Shop Cashier</h1>
+
+<section>
+  <div id="reader"></div>
+  <button id="cam" class="main">Start camera</button>
+  <form id="codeForm" class="row" style="margin-top:8px">
+    <input id="code" class="grow" placeholder="Barcode (scanner or type)" autocomplete="off" style="margin:0">
+    <button>Add</button>
+  </form>
+  <div id="last" aria-live="polite"></div>
+</section>
+
+<section id="productBox" hidden>
+  <b id="productTitle"></b>
+  <form id="productForm">
+    <input id="name" placeholder="Product name" required>
+    <input id="price" placeholder="Price (EGP)" inputmode="decimal" required>
+    <div class="row"><button class="main">Save product</button><button type="button" id="cancel">Cancel</button></div>
+  </form>
+</section>
+
+<section>
+  <div id="cart"></div>
+  <div class="total"><span>Total</span><span id="total"></span></div>
+</section>
+
+<section>
+  <label for="paid">Money received from customer (EGP)</label>
+  <input id="paid" inputmode="decimal">
+  <div id="change"></div>
+  <button id="new" class="main" style="margin-top:8px">New customer</button>
+</section>
+
+<section>
+  <details>
+    <summary>My products (<span id="count">0</span>)</summary>
+    <div id="products"></div>
+    <p><button id="export">Save backup</button> <label class="small">Load backup: <input type="file" id="import" accept=".json"></label></p>
+  </details>
+</section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'cashier-products';
+let products = {};
+try { products = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+let cart = {};      // barcode -> quantity
+let editing = null; // barcode being added or edited
+
+// Money is kept in piastres (whole numbers) so totals are exact.
+function toPiastres(text) {
+  const t = String(text).trim()
+    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[٫,]/g, '.');
+  return /^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(t) ? Math.round(Number(t) * 100) : null;
+}
+const money = p => (p / 100).toFixed(2) + ' EGP';
+const total = () => Object.entries(cart).reduce((s, [c, q]) => s + products[c].price * q, 0);
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(products)); }
+  catch (e) { alert('Could not save on this device.'); }
+}
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function button(text, fn) {
+  const b = el('button', text);
+  b.type = 'button';
+  b.onclick = fn;
+  return b;
+}
+
+function scan(code) {
+  code = code.trim();
+  if (!code) return;
+  if (!Object.hasOwn(products, code)) { openProduct(code); return; }
+  cart[code] = (cart[code] || 0) + 1;
+  $('last').textContent = products[code].name + ': ' + money(products[code].price);
+  render();
+}
+
+function openProduct(code) {
+  editing = code;
+  const p = Object.hasOwn(products, code) ? products[code] : null;
+  $('productTitle').textContent = (p ? 'Edit ' : 'New product ') + code;
+  $('name').value = p ? p.name : '';
+  $('price').value = p ? (p.price / 100).toFixed(2) : '';
+  $('productBox').hidden = false;
+  $('last').textContent = p ? '' : 'Not saved yet. Add it below.';
+  $('name').focus();
+}
+
+function render() {
+  $('cart').replaceChildren(...Object.entries(cart).map(([code, qty]) => {
+    const p = products[code];
+    const row = el('div', undefined, 'row item');
+    const info = el('div', undefined, 'grow');
+    info.append(el('div', p.name), el('div', qty + ' × ' + money(p.price) + ' = ' + money(qty * p.price), 'small'));
+    row.append(info,
+      button('−', () => { if (--cart[code] < 1) delete cart[code]; render(); }),
+      button('+', () => { cart[code]++; render(); }));
+    return row;
+  }));
+
+  const codes = Object.keys(products);
+  $('count').textContent = codes.length;
+  $('products').replaceChildren(...codes.map(code => {
+    const row = el('div', undefined, 'row item');
+    const info = el('div', undefined, 'grow');
+    info.append(el('div', products[code].name), el('div', code + ' · ' + money(products[code].price), 'small'));
+    row.append(info,
+      button('Edit', () => openProduct(code)),
+      button('Delete', () => {
+        if (!confirm('Delete ' + products[code].name + '?')) return;
+        delete products[code]; delete cart[code]; save(); render();
+      }));
+    return row;
+  }));
+
+  const t = total();
+  $('total').textContent = money(t);
+  const paid = toPiastres($('paid').value);
+  $('change').textContent =
+    $('paid').value.trim() === '' ? '' :
+    paid === null ? 'Type a valid amount' :
+    paid >= t ? 'Give back: ' + money(paid - t) :
+    'Customer still owes: ' + money(t - paid);
+}
+
+$('codeForm').onsubmit = e => {
+  e.preventDefault();
+  scan($('code').value);
+  $('code').value = '';
+};
+
+$('productForm').onsubmit = e => {
+  e.preventDefault();
+  const price = toPiastres($('price').value);
+  const name = $('name').value.trim();
+  if (!name || price === null) { alert('Enter a name and a price like 12.50'); return; }
+  const isNew = !Object.hasOwn(products, editing);
+  products[editing] = { name, price };
+  save();
+  $('productBox').hidden = true;
+  if (isNew) scan(editing); else render();
+  $('code').focus();
+};
+
+$('cancel').onclick = () => { $('productBox').hidden = true; $('last').textContent = ''; };
+$('paid').oninput = render;
+$('new').onclick = () => {
+  cart = {};
+  $('paid').value = '';
+  $('last').textContent = '';
+  render();
+  $('code').focus();
+};
+
+let camera = null, lastCode = '', lastSeen = 0;
+$('cam').onclick = async () => {
+  if (camera) {
+    await camera.stop(); camera.clear(); camera = null;
+    $('cam').textContent = 'Start camera';
+    return;
+  }
+  if (!window.Html5Qrcode) { alert('Scanner did not load. Check your internet.'); return; }
+  const c = new Html5Qrcode('reader');
+  $('cam').disabled = true;
+  try {
+    await c.start({ facingMode: 'environment' }, { fps: 10 }, code => {
+      // Count again only after the barcode has left the view for 1.5 seconds.
+      const now = Date.now();
+      const repeat = code === lastCode && now - lastSeen < 1500;
+      lastCode = code; lastSeen = now;
+      if (repeat || !$('productBox').hidden) return;
+      navigator.vibrate?.(80);
+      scan(code);
+    });
+    camera = c;
+    $('cam').textContent = 'Stop camera';
+  } catch (e) {
+    alert('Camera did not start. Open the site over https and allow the camera.');
+  }
+  $('cam').disabled = false;
+};
+
+$('export').onclick = () => {
+  const a = el('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(products)], { type: 'application/json' }));
+  a.download = 'products-backup.json';
+  a.click();
+};
+$('import').onchange = async e => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    for (const [code, p] of Object.entries(data))
+      if (p && typeof p.name === 'string' && Number.isInteger(p.price) && p.price >= 0)
+        products[code] = { name: p.name, price: p.price };
+    save(); render();
+  } catch (err) { alert('That is not a valid backup file.'); }
+  e.target.value = '';
+};
+
+render();
+</script>
+</body>
+</html>
