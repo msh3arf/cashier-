@@ -60,6 +60,13 @@ button.main{background:#0b6b45;color:#fff;border-color:#0b6b45;width:100%}
 </section>
 
 <section>
+  <b>Add products from Excel</b>
+  <p class="small">Column A: barcode. Column B: name. Column C: price. Same barcode = price updated.</p>
+  <input type="file" id="excel" accept=".xlsx,.xls">
+  <button type="button" id="template">Download empty template</button>
+</section>
+
+<section>
   <details>
     <summary>My products (<span id="count">0</span>)</summary>
     <div id="products"></div>
@@ -69,6 +76,7 @@ button.main{background:#0b6b45;color:#fff;border-color:#0b6b45;width:100%}
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const KEY = 'cashier-products';
@@ -107,6 +115,9 @@ function button(text, fn) {
 function scan(code) {
   code = code.trim();
   if (!code) return;
+  // Excel can drop the zeros at the start of a barcode.
+  const short = code.replace(/^0+/, '');
+  if (!Object.hasOwn(products, code) && Object.hasOwn(products, short)) code = short;
   if (!Object.hasOwn(products, code)) { openProduct(code); return; }
   cart[code] = (cart[code] || 0) + 1;
   $('last').textContent = products[code].name + ': ' + money(products[code].price);
@@ -233,6 +244,39 @@ $('import').onchange = async e => {
     save(); render();
   } catch (err) { alert('That is not a valid backup file.'); }
   e.target.value = '';
+};
+
+$('excel').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (!window.XLSX) { alert('Excel reader did not load. Check your internet.'); return; }
+  try {
+    const book = XLSX.read(await file.arrayBuffer());
+    const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, defval: '' });
+    let added = 0;
+    const bad = [];
+    rows.forEach((r, i) => {
+      const code = String(r[0] ?? '').trim();
+      const name = String(r[1] ?? '').trim();
+      const price = toPiastres(typeof r[2] === 'number' ? r[2].toFixed(2) : String(r[2] ?? '').replace(/EGP|جنيه/gi, ''));
+      if (!code && !name) return;
+      if (/^\d+$/.test(code) && name && price !== null) {
+        products[code] = { name, price };
+        added++;
+      } else if (i > 0) bad.push(i + 1); // row 1 is usually the headings
+    });
+    save(); render();
+    alert(added + ' products loaded.' + (bad.length ? ' Skipped rows: ' + bad.slice(0, 20).join(', ') + (bad.length > 20 ? '...' : '') : ''));
+  } catch (err) { alert('Could not read that Excel file.'); }
+  e.target.value = '';
+};
+$('template').onclick = () => {
+  if (!window.XLSX) { alert('Excel reader did not load. Check your internet.'); return; }
+  const book = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([['Barcode', 'Name', 'Price']]);
+  sheet['!cols'] = [{ wch: 18 }, { wch: 30 }, { wch: 10 }];
+  XLSX.utils.book_append_sheet(book, sheet, 'Products');
+  XLSX.writeFile(book, 'products-template.xlsx');
 };
 
 render();
